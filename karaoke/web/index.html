@@ -19,6 +19,7 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+    <symbol id="i-melody" viewBox="0 0 24 24"><path d="M2 16h5m2-6h5m2-5h6m-6 10h3m2 4h1" stroke-width="2.8" stroke-linecap="round"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></symbol>
     <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 0 5M4 4v6h6"/></symbol>
@@ -85,11 +86,18 @@
     </section>
 
     <section class="main-panel player-panel" id="player-view" hidden aria-label="播放器">
-      <div class="section-heading player-heading"><div><h1 id="player-title">未播放</h1><div class="song-info-row"><p id="player-artist"></p><span id="player-elapsed"></span></div></div><div class="player-tools"><select id="remote-target" class="remote-target" aria-label="要遥控的播放屏" hidden></select><button class="remote-toggle" id="remote-toggle" aria-pressed="false" title="允许同一网络的手机或平板控制这里的播放">遥控：关</button><button class="icon-button" id="fullscreen" aria-label="全屏播放" title="全屏 · F"><svg class="icon"><use href="#i-full"/></svg></button></div></div>
+      <div class="section-heading player-heading"><div><h1 id="player-title">未播放</h1><div class="song-info-row"><p id="player-artist"></p><span id="player-elapsed"></span></div></div><div class="player-tools">
+        <button id="melody-toggle" class="melody-toggle" aria-pressed="false" aria-controls="melody" title="显示主唱旋律和音名"><svg class="icon" aria-hidden="true"><use href="#i-melody"/></svg>音高</button>
+        <select id="remote-target" class="remote-target" aria-label="要遥控的播放屏" hidden></select><button class="remote-toggle" id="remote-toggle" aria-pressed="false" title="允许同一网络的手机或平板控制这里的播放">遥控：关</button><button class="icon-button" id="fullscreen" aria-label="全屏播放" title="全屏 · F"><svg class="icon"><use href="#i-full"/></svg></button></div></div>
       <div class="player-stage" id="player-stage" tabindex="-1">
       <div class="screen" id="screen">
         <video id="video" playsinline muted preload="none" aria-label="卡拉 OK 字幕 MV"></video>
         <canvas id="paused-frame" class="paused-frame" aria-hidden="true" hidden></canvas>
+        <div id="melody" class="melody" hidden>
+          <span class="melody-current" aria-label="当前音高"></span>
+          <canvas aria-label="主唱旋律线"></canvas>
+          <span class="melody-status" role="status"></span>
+        </div>
         <svg id="opening-countdown" class="opening-countdown" aria-label="准备开唱" hidden></svg>
         <button id="skip-intro" class="skip-intro" hidden>跳过前奏 <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
         <div class="screen-cover" id="screen-cover"><p id="screen-status">请先点歌</p><div id="screen-preparation"></div><button class="primary" id="screen-start" hidden>开始唱 <svg class="icon"><use href="#i-play"/></svg></button><button class="primary" id="screen-retry" hidden>重试</button></div>

@@ -102,6 +102,76 @@ def playlist(page):
     return [song['id'] for song in room['entries']], [song['id'] for song in room['history']]
 
 
+def test_melody_follows_the_output_clock_and_transposition(pages):
+    page, peer = pages
+    requests = []
+    def answer(route):
+        requests.append(route.request.url)
+        route.fulfill(json=dict(notes=[[0, 12, 59], [30, 42, 64]], raised=[[30, 42]]))
+    page.route('**/melody?*', answer)
+    page.bring_to_front()
+    page.locator('#play-toggle').click()
+    page.wait_for_function('document.querySelector("#video").currentTime > .1')
+    toggle = page.locator('#melody-toggle')
+    current = page.locator('.melody-current')
+    assert not requests
+    toggle.click()
+    expect(current).to_have_text('B3')
+    def melody_edge():
+        return page.locator('#melody').evaluate('''panel => {
+            const box = panel.parentElement.getBoundingClientRect();
+            const h = Math.min(box.height, box.width * 9 / 16);
+            return (panel.getBoundingClientRect().bottom - box.top - (box.height-h)/2)/h;
+        }''')
+    assert .62 < melody_edge() < .68
+    expect(peer.locator('#melody-toggle')).to_have_attribute('aria-pressed', 'true')
+    expect(peer.locator('#melody')).to_be_hidden()
+    page.locator('#lead-toggle').click()
+    page.locator('#pitch-up').click()
+    expect(current).to_have_text('C4')
+    page.locator('#play-toggle').click()
+    expect(current).to_be_visible()
+    page.locator('#pitch-down').dblclick()
+    expect(current).to_have_text('A♯3')
+    page.locator('#play-toggle').click()
+    page.locator('#seek').fill('20')
+    page.wait_for_function('document.querySelector("#video").currentTime > 20.1')
+    expect(page.locator('#melody')).to_be_hidden()
+    page.locator('#seek').fill('31')
+    expect(current).to_have_text('D♯4')
+    assert .49 < melody_edge() < .56
+    assert len(requests) == 1
+    page.locator('#fullscreen').click()
+    expect(page.locator('#player-stage #melody-toggle')).to_be_visible()
+    assert .49 < melody_edge() < .56
+    toggle.click()
+    expect(page.locator('#melody')).to_be_hidden()
+    expect(page.locator('#play-toggle')).to_have_attribute('aria-label', '暂停')
+
+
+def test_late_melody_never_covers_a_new_song(pages):
+    page, _ = pages
+    page.bring_to_front()
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = (url, options) => {
+            if (!String(url).includes('/melody?')) return original(url, options);
+            if (window.finishFirst) return Promise.resolve(Response.json({notes:[[0, 30, 62]], raised:[]}));
+            return new Promise(resolve => {
+                window.finishFirst = () => resolve(Response.json({notes:[[0, 30, 60]], raised:[]}));
+            });
+        };
+    }""")
+    page.locator('#melody-toggle').click()
+    page.locator('#play-toggle').click()
+    page.wait_for_function('window.finishFirst && document.querySelector("#video").currentTime > .1')
+    page.locator('#next-song').click()
+    expect(page.locator('.melody-current')).to_have_text('D4')
+    page.evaluate('finishFirst()')
+    page.wait_for_function('document.querySelector("#video").currentTime > .3')
+    expect(page.locator('.melody-current')).to_have_text('D4')
+
+
 @pytest.mark.parametrize('button', ['next-song', 'pitch-up', 'play-toggle'])
 def test_newer_play_or_pause_prevents_an_old_handoff(pages, button):
     owner, peer = pages

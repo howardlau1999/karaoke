@@ -244,3 +244,35 @@ body[data-view="player"] .workspace{
 .is-remote .screen-cover p{margin:0;font-size:16px;color:#fff}
 .remote-queue-tools{display:flex;align-items:center;gap:12px;margin-top:10px;color:var(--muted);font-size:13px;line-height:1.45}
 .remote-queue-tools button{flex:none;margin-left:auto;min-height:44px;padding:0 10px;color:var(--text);background:var(--panel-raised);border-radius:8px;font-size:inherit}
+
+/* Anchor to the 16:9 subtitle picture, including when it is letterboxed. */
+.melody-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 10px;border-radius:8px;font-size:13px;white-space:nowrap;color:var(--muted)}
+.melody-toggle:hover{background:var(--panel)}
+.melody-toggle[aria-pressed="true"]{background:var(--gold-soft);color:var(--gold)}
+.melody-toggle .icon{width:18px;height:18px}
+.screen{container-type:size}
+.melody{
+  --picture-height:min(56.25cqw,100cqh);
+  --lyric-edge:.16;
+  position:absolute;left:50%;transform:translateX(-50%);
+  bottom:calc(50% - var(--picture-height) * var(--lyric-edge));
+  width:min(100cqw,177.7778cqh);height:clamp(44px,var(--picture-height) * .17,148px);
+  display:flex;align-items:center;padding-inline:1% 5.5%;pointer-events:none;color:white;
+  background:linear-gradient(transparent,#08090c73 19%,#08090c80 76%,transparent);
+  font-size:clamp(16px,var(--picture-height) * .05,38px)
+}
+.melody.with-readings{--lyric-edge:.10}
+.melody.raised{--lyric-edge:.025}
+.melody.raised.with-readings{--lyric-edge:-.07}
+.melody-current{width:3.1em;flex:none;text-align:center;font-weight:650;font-variant-numeric:tabular-nums;color:#ffbf51;text-shadow:0 1px 4px #000}
+.melody canvas{width:0;flex:auto;height:100%;filter:drop-shadow(0 1px 2px #0009)}
+.melody-status{margin:auto;text-align:center;font-size:clamp(12px,2cqw,18px)}
+.melody-status:empty{display:none}
+.is-fullscreen .melody-toggle{position:absolute;top:16px;left:16px;background:#0008;color:white}
+.is-fullscreen .melody-toggle[aria-pressed="true"]{color:#ffbf51;background:#171719cc}
+@media(max-width:600px),(max-height:500px){
+  .melody-toggle{gap:4px;padding-inline:6px}
+  .player-heading .player-tools{gap:2px}
+  .is-fullscreen .melody-toggle{left:4px;top:4px}
+  .player-stage.is-fullscreen .screen-exit{top:4px;right:4px}
+}

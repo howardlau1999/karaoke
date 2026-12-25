@@ -821,6 +821,9 @@ def create_app(data_dir=None, *, worker_command=None, version=None, cache_limit_
     lyric_availability = LyricAvailability()
     playback_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='playback')
     playback_windows = AudioWindowCache()
+    # A whole-song scan must never occupy a slot needed for audible playback.
+    melody_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='melody')
+    melodies = AudioWindowCache(max_bytes=8*1024**2, max_entries=128)
     playback_tasks = set()
 
     @asynccontextmanager
@@ -843,6 +846,7 @@ def create_app(data_dir=None, *, worker_command=None, version=None, cache_limit_
                 await lyric_availability.close()
                 await worker.stop()
                 playback_pool.shutdown(wait=False, cancel_futures=True)
+                melody_pool.shutdown(wait=False, cancel_futures=True)
                 await asyncio.gather(*playback_tasks, return_exceptions=True)
 
     app = FastAPI(title='Karaoke preparation API', version='1.0', lifespan=lifespan,
@@ -1070,8 +1074,7 @@ def create_app(data_dir=None, *, worker_command=None, version=None, cache_limit_
             raise
         return response
 
-    def read_playback_window(job_id, stem, chunk, sample_rate, version):
-        key = str(job_id)
+    def published_media(key):
         doc = store.read(key)
         if doc is None:
             raise HTTPException(404, 'Unknown job')
@@ -1081,10 +1084,39 @@ def create_app(data_dir=None, *, worker_command=None, version=None, cache_limit_
         available = playback_state(folder, doc)
         if available['status'] != 'completed':
             raise HTTPException(409, (available['error'] or {}).get('message') or '歌曲尚未准备完成')
-        current_version = playback_version(doc['result'])
+        return folder, doc['result']
+
+    def read_melody(key, lead, subtitles):
+        from .melody import extract_notes, raised_intervals
+
+        def sources():
+            folder, result = published_media(key)
+            voice, cues = (result['artifacts'][name] for name in ('lead_vocals', 'subtitles'))
+            if (lead, subtitles) != (voice['sha256'], cues['sha256']):
+                raise HTTPException(409, '主唱或字幕已更新，请重新加载')
+            return folder/voice['path'], folder/cues['path'], result.get('language', 'auto')
+
+        voice, cues, language = sources()
+        def analyze():
+            try:
+                lines = json.loads(cues.read_text())
+                notes = extract_notes(voice, lines)
+                raised = raised_intervals(lines, language, cues.parent/'captioned-picture.render.json') if notes else []
+                data = json.dumps(dict(notes=notes, raised=raised), allow_nan=False, separators=(',', ':')).encode()
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+                raise HTTPException(422, '暂时无法分析主唱音高') from error
+            sources()  # Recheck both hashes after decoding, before caching the result.
+            return data
+
+        data = melodies.get((lead, subtitles, language), analyze)
+        return Response(data, media_type='application/json', headers={'Cache-Control': 'no-store'})
+
+    def read_playback_window(key, stem, chunk, sample_rate, version):
+        folder, result = published_media(key)
+        current_version = playback_version(result)
         if version is not None and version != current_version:
             raise HTTPException(409, '歌曲音轨已更新，请重新加载')
-        names = playback_stems(doc['result']['artifacts'])
+        names = playback_stems(result['artifacts'])
         if chunk < 0 or stem is not None and stem not in names:
             raise HTTPException(404, 'Unknown audio window')
         if stem is not None:
@@ -1095,13 +1127,13 @@ def create_app(data_dir=None, *, worker_command=None, version=None, cache_limit_
                     or playback_state(folder, latest)['status'] != 'completed'):
                 raise HTTPException(409, '歌曲音轨已更新，请重新加载')
         try:
-            paths, info = playback_sources(folder, doc['result'], sample_rate)
+            paths, info = playback_sources(folder, result, sample_rate)
             if stem is None:
                 check_publication()
                 return {**info, 'version': current_version}
             path = paths[names.index(stem)]
             stamp = file_stamp(path)
-            gain = doc['result']['shared_preview_gain']
+            gain = result['shared_preview_gain']
             cache_key = (current_version, path, stamp, gain, chunk,
                    *(info[name] for name in ('sample_rate', 'channels', 'frames', 'chunk_frames', 'padding_frames')))
             def encode():
@@ -1119,12 +1151,19 @@ def create_app(data_dir=None, *, worker_command=None, version=None, cache_limit_
     @app.get('/v1/jobs/{job_id}/playback/{stem}/{chunk}')
     async def playback_window(job_id: UUID, stem: str | None = None, chunk: int = 0,
                               sample_rate: int = Query(48000, ge=8000, le=192000), v: str | None = None):
+        return await serve_media(job_id, playback_pool, read_playback_window, stem, chunk, sample_rate, v)
+
+    @app.get('/v1/jobs/{job_id}/melody')
+    async def melody(job_id: UUID, lead: str, subtitles: str):
+        return await serve_media(job_id, melody_pool, read_melody, lead, subtitles)
+
+    async def serve_media(job_id, pool, reader, *args):
         # Workers take the next window without waiting for the busy event loop
         # to release a semaphore. Keep encoding separate from file transfers.
         key = str(job_id)
         store.cache.acquire(key, record_access=False)
         try:
-            work = playback_pool.submit(read_playback_window, job_id, stem, chunk, sample_rate, v)
+            work = pool.submit(reader, key, *args)
         except BaseException:
             store.cache.release(key)
             raise

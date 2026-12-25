@@ -12075,6 +12075,76 @@ def test_playback_cache_reuses_audio_but_rechecks_source_and_gain(tmp_path, monk
         assert not store.cache.leases
 
 
+@pytest.mark.parametrize('legacy', [False, True])
+def test_melody_reuses_published_lead_and_tracks_both_revisions(tmp_path, legacy):
+    import soundfile as sf
+
+    from karaoke.melody import extract_notes
+    app = create_app(tmp_path, version='test')
+    store = app.state.store
+    job = cache_fixture(store, '1')
+    folder, result = tmp_path/job['id'], job['result']
+    url = f"/v1/jobs/{job['id']}/melody"
+    stems = ('instrumental', 'backing_vocals') if legacy else ('accompaniment',)
+    rate = 16000
+    result['duration_seconds'] = 1
+
+    def publish(hz, end):
+        for name in (*stems, 'lead_vocals', 'subtitles'):
+            path = folder/name
+            if name == 'subtitles':
+                write_json(path, [dict(text='Hi', start=0, end=1, units=[dict(start=.2, end=end)])])
+            else:
+                audio = .2*np.sin(2*np.pi*hz*np.arange(rate)/rate) if name == 'lead_vocals' else np.zeros(rate)
+                sf.write(path, audio, rate, format='WAV' if legacy else 'FLAC', subtype='DOUBLE' if legacy else 'PCM_24')
+            result['artifacts'][name] = dict(path=name, bytes=path.stat().st_size, sha256=file_hash(path))
+        store.update(job['id'], result=result)
+        return dict(lead=file_hash(folder/'lead_vocals'), subtitles=file_hash(folder/'subtitles'))
+
+    with TestClient(app) as client, patch('karaoke.melody.extract_notes', wraps=extract_notes) as analyze:
+        params = publish(220, .8)
+        for _ in range(2):
+            assert client.get(url, params=params).json()['notes'] == [[.2, .8, 57]]
+        assert analyze.call_count == 1
+        for hz, end in [(440, .8), (440, .6)]:
+            old, params = params, publish(hz, end)
+            assert client.get(url, params=old).status_code == 409
+            assert client.get(url, params=params).json()['notes'] == [[.2, end, 69]]
+        assert analyze.call_count == 3
+        (folder/'lead_vocals').unlink()
+        assert client.get(url, params=params).status_code == 409
+        assert not store.cache.leases
+
+
+@pytest.mark.parametrize('changed', ['subtitles', 'lead_vocals'])
+def test_melody_rejects_replacement_during_analysis_without_caching_it(tmp_path, changed):
+    app = create_app(tmp_path, version='test')
+    store = app.state.store
+    job = cache_fixture(store, '1', restorable=True)
+    folder, result = tmp_path/job['id'], job['result']
+    url = f"/v1/jobs/{job['id']}/melody"
+    params = dict(lead=file_hash(folder/'lead_vocals'), subtitles=file_hash(folder/'subtitles'))
+    previous = result['artifacts'][changed]
+
+    def republish(*args):
+        assert store.cache.leases[job['id']]
+        path = folder/'replacement'
+        path.write_bytes((folder/changed).read_bytes()+b' ')
+        result['artifacts'][changed] = dict(path=path.name, bytes=path.stat().st_size, sha256=file_hash(path))
+        store.update(job['id'], result=result)
+        return [(0, 1, 69)]
+
+    with TestClient(app) as client:
+        with patch('karaoke.melody.extract_notes', side_effect=republish):
+            assert client.get(url, params=params).status_code == 409
+        result['artifacts'][changed] = previous
+        store.update(job['id'], result=result)
+        with patch('karaoke.melody.extract_notes', side_effect=[ValueError('unavailable'), []]):
+            assert client.get(url, params=params).status_code == 422
+            assert client.get(url, params=params).json() == dict(notes=[], raised=[])
+        assert not store.cache.leases
+
+
 def test_audio_encoding_does_not_starve_video_streams(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 

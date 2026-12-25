@@ -1,4 +1,5 @@
 import { Player, bindAimedButton, bindSeek, bindSongButton, stepPitch, leadLevel } from './player.js';
+import { MelodyGuide } from './melody.js';
 import { bindPreviewButton, mountPreview } from './preview.js';
 import { RemoteControl, RemoteDisplay, REMOTE_ERRORS } from './remote.js';
 import { LocalPlayback, PlaybackTabs, RoomEvents, controlGroup, handoffTarget, playbackKey, playbackTarget, setControl, queueToTop, queueTopCandidates, preparationRetry, request } from './room-state.js';
@@ -13,6 +14,7 @@ function browserStorage(name) {
 }
 // A remote page never owns playback: it has no claim to write and no tab to follow.
 const remote = new URLSearchParams(location.search).get('remote') === '1' ? createRemote() : null;
+const melody = remote ? null : new MelodyGuide($('melody'), $('melody-toggle'));
 const pageId = `${Date.now()}-${Math.random()}`;
 const tabs = remote ? null : new PlaybackTabs(browserStorage('localStorage'), pageId, browserStorage('sessionStorage'));
 let playback = remote || LocalPlayback.fromTab(tabs.record);
@@ -290,6 +292,7 @@ function renderRemoteToggle() {
 
 function setupRemote() {
   document.body.classList.toggle('is-remote', Boolean(remote));
+  $('melody-toggle').hidden = Boolean(remote);
   $('remote-toggle').hidden = Boolean(remote);
   $('fullscreen').hidden = Boolean(remote);
   if (remote) {
@@ -368,6 +371,7 @@ function switchView(next, {scroll = true} = {}) {
   $('queue-panel').classList.toggle('mobile-open', next === 'queue');
   if (next === 'queue' && !mobile) { view = 'library'; $('library-view').hidden = false; }
   document.body.dataset.view = view;
+  if (melody) updateMelody(player.position() ?? state.position);
   document.querySelectorAll('[data-view]').forEach(button => {
     button.classList.toggle('selected', button.dataset.view === view);
     button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false');
@@ -1110,6 +1114,12 @@ function updateCover() {
 }
 
 let countdownFrame = '';
+function updateMelody(position) {
+  const song = current();
+  melody.update(song, position, player.pitch,
+    view === 'player' && $('screen-cover').hidden && player.matches(song));
+}
+
 function updateTime(position) {
   const seek = $('seek');
   const value = Math.min(Number(seek.max), Math.round(Math.max(0, position) * 10) / 10);
@@ -1142,6 +1152,7 @@ function updateTime(position) {
     }
   } else countdownFrame = '';
   updateCover();
+  if (melody) updateMelody(position);
 }
 
 function observePlayback(position = player.position()) {
@@ -1526,6 +1537,8 @@ function setFullscreen(active) {
   for (const element of document.querySelectorAll('.topbar, .player-heading, #queue-panel')) element.inert = active;
   // Keep the video attached and move the one set of controls into the stage.
   (active ? stage : transportHome).append(transport);
+  if (active) $('screen').append($('melody-toggle'));
+  else document.querySelector('.player-tools').prepend($('melody-toggle'));
   (active ? document.querySelector('.transport-playback') : $('screen')).append($('skip-intro'));
   (active ? stage : $('fullscreen')).focus({preventScroll:true});
 }
